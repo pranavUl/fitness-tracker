@@ -59,11 +59,8 @@ export function IntakePace({
     );
   }
 
-  const times = ready.map((r) => ({ name: r.label.toLowerCase(), at: formatMinute(r.pace!.halfway) }));
-  const halfway =
-    times.length === 2 && times[0].at === times[1].at
-      ? `half your protein and carbs are in by ${times[0].at}`
-      : times.map((t, i) => `${i === 0 ? "half your " : ""}${t.name} ${i === 0 ? "is in " : ""}by ${t.at}`).join(", ");
+  const totals = ready.map((r) => `${r.pace!.usualTotal}g ${r.label.toLowerCase()}`).join(" and ");
+  const days = Math.max(...ready.map((r) => r.pace!.days));
 
   return (
     <div className="rounded-2xl border border-border bg-card px-3 py-2.5 space-y-2.5">
@@ -77,7 +74,7 @@ export function IntakePace({
         <PaceRow key={r.field} label={r.label} bar={r.bar} today={today[r.field]} pace={r.pace!} />
       ))}
       <p className="text-[11px] text-muted-foreground/80 leading-snug">
-        {`On a usual day, ${halfway}.`}
+        {`A usual day ends around ${totals} (typical of your last ${days} days). Bar = full usual day.`}
       </p>
     </div>
   );

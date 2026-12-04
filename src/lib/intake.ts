@@ -24,7 +24,8 @@ export type Point = [number, number];
 const LOCAL_KEY = "intake:local"; // snapshots made on this phone
 const SERVER_KEY = "intake:server"; // last copy from the server
 export const WINDOW_DAYS = 28;
-const PACE_DAYS = 14;
+/** Home's "usual by now" looks at this many recent days only, so old habits fade fast. */
+const PACE_DAYS = 7;
 export const MIN_DAYS = 3;
 /** Edits this close together are one entry (fixing a typo, adding a side). */
 const MERGE_MS = 10 * 60 * 1000;
@@ -177,16 +178,9 @@ export function finalOf(curve: Point[]): number {
   return curve[curve.length - 1][1];
 }
 
-/** When the day's running total first reached half of its final total. */
-export function halfwayMinute(curve: Point[]): number {
-  const half = finalOf(curve) / 2;
-  return curve.find(([, v]) => v >= half)![0];
-}
-
-/** Share of the day's total entered after this minute (0–1). */
-export function shareAfter(curve: Point[], minute: number): number {
-  const total = finalOf(curve);
-  return (total - valueAt(curve, minute)) / total;
+/** Grams entered after this minute of the day. */
+export function amountAfter(curve: Point[], minute: number): number {
+  return finalOf(curve) - valueAt(curve, minute);
 }
 
 export function median(xs: number[]): number {
@@ -219,7 +213,6 @@ export interface Pace {
   days: number;
   usualNow: number;
   usualTotal: number;
-  halfway: number;
 }
 
 /** What a typical recent day looked like at this minute. Null while learning. */
@@ -237,7 +230,6 @@ export function computePace(
       days: curves.length,
       usualNow: Math.round(median(curves.map((c) => valueAt(c, minute)))),
       usualTotal: Math.round(median(curves.map(finalOf))),
-      halfway: median(curves.map(halfwayMinute)),
     },
   };
 }

@@ -13,16 +13,13 @@ import {
 } from "recharts";
 import { Clock } from "lucide-react";
 import {
+  amountAfter,
   finalOf,
   formatMinute,
-  halfwayMinute,
   mean,
-  median,
   pastCurves,
-  shareAfter,
   useIntakeEvents,
   valueAt,
-  WINDOW_DAYS,
   type IntakeField,
   type Point,
 } from "@/lib/intake";
@@ -48,8 +45,12 @@ const START = 6 * 60;
 const END = 27 * 60;
 const STEP = 30;
 const TICKS = [6, 9, 12, 15, 18, 21, 24, 27].map((h) => h * 60);
+const AFTERNOON = 15 * 60;
 const LATE = 21 * 60;
 const MIDNIGHT = 24 * 60;
+/** Compare the last N days against the N days right before them. */
+const PERIODS = [3, 7, 14] as const;
+type Period = (typeof PERIODS)[number];
 
 function tickLabel(m: number): string {
   const h = Math.floor(m / 60) % 24;
@@ -57,36 +58,34 @@ function tickLabel(m: number): string {
 }
 
 interface Stats {
-  half: number;
+  byAfternoon: number;
   late: number;
   afterMidnight: number;
+  total: number;
 }
 
+/** Average grams per day: in by 3 PM, after 9 PM, after midnight, and in total. */
 function stats(curves: Point[][]): Stats | null {
   if (curves.length === 0) return null;
   return {
-    half: median(curves.map(halfwayMinute)),
-    late: mean(curves.map((c) => shareAfter(c, LATE))),
-    afterMidnight: mean(curves.map((c) => shareAfter(c, MIDNIGHT))),
+    byAfternoon: mean(curves.map((c) => valueAt(c, AFTERNOON))),
+    late: mean(curves.map((c) => amountAfter(c, LATE))),
+    afterMidnight: mean(curves.map((c) => amountAfter(c, MIDNIGHT))),
+    total: mean(curves.map(finalOf)),
   };
 }
 
-/** Average share of the day's total eaten by each time of day. */
-function shareCurve(curves: Point[][], m: number): number | null {
+/** Average grams eaten so far by each time of day. */
+function gramsCurve(curves: Point[][], m: number): number | null {
   if (curves.length === 0) return null;
-  return Math.round(mean(curves.map((c) => (valueAt(c, m) / finalOf(c)) * 100)));
+  return Math.round(mean(curves.map((c) => valueAt(c, m))));
 }
 
-function fmtDuration(mins: number): string {
-  const m = Math.round(Math.abs(mins) / 5) * 5;
-  const h = Math.floor(m / 60);
-  return h ? `${h}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`;
-}
-
-/** When in the day food gets eaten: last 7 days vs the weeks before. */
+/** When in the day food gets eaten: the last few days vs the same stretch before. */
 export function MealTimingCard() {
   const events = useIntakeEvents();
   const [field, setField] = useState<IntakeField>("protein");
+  const [period, setPeriod] = useState<Period>(7);
   const [openDay, setOpenDay] = useState<string | null>(null);
   useEffect(() => {
     const t = setTimeout(() => setOpenDay(computeOpenDay()), 0);
@@ -95,26 +94,26 @@ export function MealTimingCard() {
 
   const view = useMemo(() => {
     if (!events || !openDay) return null;
-    const recent = pastCurves(events, field, openDay, 1, 7);
-    const before = pastCurves(events, field, openDay, 8, WINDOW_DAYS);
+    const recent = pastCurves(events, field, openDay, 1, period);
+    const before = pastCurves(events, field, openDay, period + 1, period * 2);
     const showBefore = before.length >= 2;
     const rows = [];
     for (let m = START; m <= END; m += STEP) {
       rows.push({
         m,
-        recent: shareCurve(recent, m),
-        before: showBefore ? shareCurve(before, m) : null,
+        recent: gramsCurve(recent, m),
+        before: showBefore ? gramsCurve(before, m) : null,
       });
     }
     return {
-      days: recent.length + before.length,
+      days: pastCurves(events, field, openDay, 1, 28).length,
       recentDays: recent.length,
       rows,
       showBefore,
       now: stats(recent),
       then: showBefore ? stats(before) : null,
     };
-  }, [events, field, openDay]);
+  }, [events, field, openDay, period]);
 
   const { color, label } = FIELDS[field];
 
@@ -140,6 +139,25 @@ export function MealTimingCard() {
         ))}
       </div>
 
+      <div className="flex items-center gap-1.5 mb-3">
+        <span className="text-[11px] text-muted-foreground mr-1">Compare</span>
+        {PERIODS.map((p) => (
+          <button
+            key={p}
+            onClick={() => setPeriod(p)}
+            className={cn(
+              "h-7 px-2.5 rounded-full border text-xs transition-colors",
+              period === p
+                ? "border-foreground/40 bg-background font-medium"
+                : "border-border text-muted-foreground"
+            )}
+          >
+            {`${p} days`}
+          </button>
+        ))}
+        <span className="text-[11px] text-muted-foreground ml-1">vs the {period} before</span>
+      </div>
+
       {!view ? (
         <div className="h-[230px] rounded-lg bg-muted/30 animate-pulse" />
       ) : view.recentDays === 0 ? (
@@ -147,29 +165,27 @@ export function MealTimingCard() {
           <p className="text-xs text-muted-foreground text-center px-6">
             {view.days === 0
               ? `Fills in as you log ${label.toLowerCase()} through the day on Home. Log food as you eat it and finish the day when you're done.`
-              : `No ${label.toLowerCase()} timing in the last 7 days. Log it as you eat on Home.`}
+              : `No ${label.toLowerCase()} timing in the last ${period} days. Log it as you eat on Home.`}
           </p>
         </div>
       ) : (
         <>
           <div className="grid grid-cols-3 gap-2 mb-3">
             <StatTile
-              label="Half by"
-              value={formatMinute(view.now!.half)}
-              delta={view.then ? view.now!.half - view.then.half : null}
-              format={(d) => `${fmtDuration(d)} ${d < 0 ? "earlier" : "later"}`}
+              label="By 3 PM"
+              value={view.now!.byAfternoon}
+              delta={view.then ? view.now!.byAfternoon - view.then.byAfternoon : null}
+              higherIsBetter
             />
             <StatTile
               label="After 9 PM"
-              value={`${Math.round(view.now!.late * 100)}%`}
-              delta={view.then ? (view.now!.late - view.then.late) * 100 : null}
-              format={(d) => `${d > 0 ? "+" : "−"}${Math.round(Math.abs(d))} pts`}
+              value={view.now!.late}
+              delta={view.then ? view.now!.late - view.then.late : null}
             />
             <StatTile
               label="After midnight"
-              value={`${Math.round(view.now!.afterMidnight * 100)}%`}
-              delta={view.then ? (view.now!.afterMidnight - view.then.afterMidnight) * 100 : null}
-              format={(d) => `${d > 0 ? "+" : "−"}${Math.round(Math.abs(d))} pts`}
+              value={view.now!.afterMidnight}
+              delta={view.then ? view.now!.afterMidnight - view.then.afterMidnight : null}
             />
           </div>
 
@@ -187,15 +203,16 @@ export function MealTimingCard() {
                 axisLine={false}
               />
               <YAxis
-                domain={[0, 100]}
-                ticks={[0, 50, 100]}
-                tickFormatter={(v: number) => `${v}%`}
+                domain={[0, "auto"]}
+                tickCount={4}
+                allowDecimals={false}
+                tickFormatter={(v: number) => `${v}g`}
                 tick={TICK_STYLE}
                 tickLine={false}
                 axisLine={false}
                 width={36}
               />
-              <ReferenceLine y={50} stroke="rgba(255,255,255,0.15)" strokeDasharray="2 4" />
+              <ReferenceLine x={MIDNIGHT} stroke="rgba(255,255,255,0.15)" strokeDasharray="2 4" />
               <Tooltip
                 content={({ active, payload }) => {
                   if (!active || !payload?.length) return null;
@@ -205,11 +222,11 @@ export function MealTimingCard() {
                       <p className="text-[10px] text-muted-foreground">{`By ${formatMinute(row.m)}`}</p>
                       {row.recent != null && (
                         <p className="text-sm font-semibold" style={{ color }}>
-                          {`${row.recent}% · last 7 days`}
+                          {`${row.recent}g · last ${period} days`}
                         </p>
                       )}
                       {row.before != null && (
-                        <p className="text-xs text-muted-foreground">{`${row.before}% · before`}</p>
+                        <p className="text-xs text-muted-foreground">{`${row.before}g · ${period} before`}</p>
                       )}
                     </div>
                   );
@@ -239,10 +256,11 @@ export function MealTimingCard() {
             </LineChart>
           </ResponsiveContainer>
           <p className="mt-2 text-[10px] text-muted-foreground/60">
-            {`Share of each day's ${label.toLowerCase()} eaten by that time. Line further left = eating earlier. `}
+            {`Average ${label.toLowerCase()} eaten so far by each time of day (about ${Math.round(view.now!.total)}g/day lately`}
+            {view.then ? `, ${Math.round(view.then.total)}g before). ` : "). "}
             {view.showBefore
-              ? `Solid = last 7 days (${view.recentDays}), dashed = the ${WINDOW_DAYS / 7 - 1} weeks before.`
-              : `Last ${view.recentDays} day${view.recentDays === 1 ? "" : "s"}; a comparison line appears after another week.`}
+              ? `Solid = last ${period} days (${view.recentDays}), dashed = the ${period} days before.`
+              : `Last ${view.recentDays} day${view.recentDays === 1 ? "" : "s"}; a comparison line appears once the ${period} days before have data.`}
           </p>
         </>
       )}
@@ -250,31 +268,32 @@ export function MealTimingCard() {
   );
 }
 
-/** Lower is better for every stat here (earlier / less late eating). */
+/** Average grams per day, with the change vs the period before. */
 function StatTile({
   label,
   value,
   delta,
-  format,
+  higherIsBetter = false,
 }: {
   label: string;
-  value: string;
+  value: number;
   delta: number | null;
-  format: (d: number) => string;
+  higherIsBetter?: boolean;
 }) {
-  const shown = delta != null && Math.abs(delta) >= 1;
+  const d = delta == null ? 0 : Math.round(delta);
+  const good = higherIsBetter ? d > 0 : d < 0;
   return (
     <div className="rounded-lg bg-muted/30 px-2.5 py-2">
-      <p className="text-base font-bold tabular-nums leading-tight">{value}</p>
+      <p className="text-base font-bold tabular-nums leading-tight">{`${Math.round(value)}g`}</p>
       <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{label}</p>
-      {shown && (
+      {d !== 0 && (
         <p
           className={cn(
             "text-[10px] font-medium tabular-nums mt-0.5",
-            delta! < 0 ? "text-emerald-400" : "text-amber-400"
+            good ? "text-emerald-400" : "text-amber-400"
           )}
         >
-          {format(delta!)}
+          {`${d > 0 ? "+" : "−"}${Math.abs(d)}g vs before`}
         </p>
       )}
     </div>
