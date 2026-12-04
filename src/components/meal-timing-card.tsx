@@ -2,10 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
-  Line,
-  LineChart,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -30,7 +29,7 @@ const FIELDS: Record<IntakeField, { label: string; color: string }> = {
   protein: { label: "Protein", color: "#ea580c" },
   carbs: { label: "Carbs", color: "#d97706" },
 };
-const BEFORE_COLOR = "rgba(255,255,255,0.35)";
+const BEFORE_COLOR = "rgba(255,255,255,0.28)";
 const GRID_STROKE = "rgba(255,255,255,0.06)";
 const TICK_STYLE = { fontSize: 10, fill: "rgba(255,255,255,0.45)" };
 const TOOLTIP_STYLE = {
@@ -40,11 +39,13 @@ const TOOLTIP_STYLE = {
   fontSize: "12px",
 };
 
-// Full 24 hours, 6 AM → 6 AM the next morning (a day stays open past midnight until finished)
+// Full 24 hours in 3-hour blocks, 6 AM → 6 AM the next morning (a day stays
+// open past midnight until finished). Anything before 6 AM lands in the first
+// block and anything after the next 6 AM in the last, so the blocks add up to
+// the day's total.
 const START = 6 * 60;
-const END = 30 * 60;
-const STEP = 30;
-const TICKS = [6, 9, 12, 15, 18, 21, 24, 27, 30].map((h) => h * 60);
+const BLOCK = 3 * 60;
+const BLOCKS = 8;
 const AFTERNOON = 15 * 60;
 const LATE = 21 * 60;
 const MIDNIGHT = 24 * 60;
@@ -75,10 +76,24 @@ function stats(curves: Point[][]): Stats | null {
   };
 }
 
-/** Average grams eaten so far by each time of day. */
-function gramsCurve(curves: Point[][], m: number): number | null {
+/** Running total just before this minute (an entry at exactly 9:00 counts toward 9–12). */
+function totalBefore(c: Point[], m: number): number {
+  return valueAt(c, m - 0.01);
+}
+
+/** Average grams eaten in block i (0 = 6–9 AM). */
+function blockGrams(curves: Point[][], i: number): number | null {
   if (curves.length === 0) return null;
-  return Math.round(mean(curves.map((c) => valueAt(c, m))));
+  const from = START + i * BLOCK;
+  return Math.round(
+    mean(
+      curves.map((c) => {
+        const start = i === 0 ? 0 : totalBefore(c, from);
+        const end = i === BLOCKS - 1 ? finalOf(c) : totalBefore(c, from + BLOCK);
+        return end - start;
+      })
+    )
+  );
 }
 
 /** When in the day food gets eaten: the last few days vs the same stretch before. */
@@ -98,11 +113,13 @@ export function MealTimingCard() {
     const before = pastCurves(events, field, openDay, period + 1, period * 2);
     const showBefore = before.length >= 2;
     const rows = [];
-    for (let m = START; m <= END; m += STEP) {
+    for (let i = 0; i < BLOCKS; i++) {
+      const m = START + i * BLOCK;
       rows.push({
         m,
-        recent: gramsCurve(recent, m),
-        before: showBefore ? gramsCurve(before, m) : null,
+        label: tickLabel(m),
+        recent: blockGrams(recent, i),
+        before: showBefore ? blockGrams(before, i) : null,
       });
     }
     return {
@@ -186,14 +203,11 @@ export function MealTimingCard() {
           </div>
 
           <ResponsiveContainer width="100%" height={170}>
-            <LineChart data={view.rows}>
+            <BarChart data={view.rows} barGap={2} barCategoryGap="18%">
               <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} vertical={false} />
               <XAxis
-                dataKey="m"
-                type="number"
-                domain={[START, END]}
-                ticks={TICKS}
-                tickFormatter={tickLabel}
+                dataKey="label"
+                interval={0}
                 tick={TICK_STYLE}
                 tickLine={false}
                 axisLine={false}
@@ -208,14 +222,16 @@ export function MealTimingCard() {
                 axisLine={false}
                 width={36}
               />
-              <ReferenceLine x={MIDNIGHT} stroke="rgba(255,255,255,0.15)" strokeDasharray="2 4" />
               <Tooltip
+                cursor={{ fill: "rgba(255,255,255,0.05)" }}
                 content={({ active, payload }) => {
                   if (!active || !payload?.length) return null;
                   const row = payload[0].payload as (typeof view.rows)[number];
                   return (
                     <div style={TOOLTIP_STYLE} className="px-3 py-2 space-y-0.5">
-                      <p className="text-[10px] text-muted-foreground">{`By ${formatMinute(row.m)}`}</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {`${formatMinute(row.m)} – ${formatMinute(row.m + BLOCK)}`}
+                      </p>
                       {row.recent != null && (
                         <p className="text-sm font-semibold" style={{ color }}>
                           {`${row.recent}g · last ${period} days`}
@@ -229,34 +245,17 @@ export function MealTimingCard() {
                 }}
               />
               {view.showBefore && (
-                <Line
-                  type="linear"
-                  dataKey="before"
-                  stroke={BEFORE_COLOR}
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
-                  dot={false}
-                  activeDot={{ r: 3 }}
-                  isAnimationActive={false}
-                />
+                <Bar dataKey="before" fill={BEFORE_COLOR} radius={[3, 3, 0, 0]} isAnimationActive={false} />
               )}
-              <Line
-                type="linear"
-                dataKey="recent"
-                stroke={color}
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 5 }}
-                isAnimationActive={false}
-              />
-            </LineChart>
+              <Bar dataKey="recent" fill={color} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+            </BarChart>
           </ResponsiveContainer>
           <p className="mt-2 text-[10px] text-muted-foreground/60">
-            {`Average ${label.toLowerCase()} eaten so far by each time of day (about ${Math.round(view.now!.total)}g/day lately`}
+            {`Average ${label.toLowerCase()} eaten in each 3-hour block, by start time (about ${Math.round(view.now!.total)}g/day lately`}
             {view.then ? `, ${Math.round(view.then.total)}g before). ` : "). "}
             {view.showBefore
-              ? `Solid = last ${period} days (${view.recentDays}), dashed = the ${period} days before.`
-              : `Last ${view.recentDays} day${view.recentDays === 1 ? "" : "s"}; a comparison line appears once the ${period} days before have data.`}
+              ? `Color = last ${period} days (${view.recentDays}), gray = the ${period} days before.`
+              : `Last ${view.recentDays} day${view.recentDays === 1 ? "" : "s"}; gray comparison bars appear once the ${period} days before have data.`}
           </p>
         </>
       )}
