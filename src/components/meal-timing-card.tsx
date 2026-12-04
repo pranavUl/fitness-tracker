@@ -40,11 +40,11 @@ const TOOLTIP_STYLE = {
   fontSize: "12px",
 };
 
-// 6 AM → 3 AM the next morning (a day stays open past midnight until finished)
+// Full 24 hours, 6 AM → 6 AM the next morning (a day stays open past midnight until finished)
 const START = 6 * 60;
-const END = 27 * 60;
+const END = 30 * 60;
 const STEP = 30;
-const TICKS = [6, 9, 12, 15, 18, 21, 24, 27].map((h) => h * 60);
+const TICKS = [6, 9, 12, 15, 18, 21, 24, 27, 30].map((h) => h * 60);
 const AFTERNOON = 15 * 60;
 const LATE = 21 * 60;
 const MIDNIGHT = 24 * 60;
