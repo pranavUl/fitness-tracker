@@ -49,7 +49,7 @@ const AFTERNOON = 15 * 60;
 const LATE = 21 * 60;
 const MIDNIGHT = 24 * 60;
 /** Compare the last N days against the N days right before them. */
-const PERIODS = [3, 7, 14] as const;
+const PERIODS = [7, 14] as const;
 type Period = (typeof PERIODS)[number];
 
 function tickLabel(m: number): string {
@@ -139,23 +139,19 @@ export function MealTimingCard() {
         ))}
       </div>
 
-      <div className="flex items-center gap-1.5 mb-3">
-        <span className="text-[11px] text-muted-foreground mr-1">Compare</span>
+      <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/40 border border-border p-0.5 mb-3">
         {PERIODS.map((p) => (
           <button
             key={p}
             onClick={() => setPeriod(p)}
             className={cn(
-              "h-7 px-2.5 rounded-full border text-xs transition-colors",
-              period === p
-                ? "border-foreground/40 bg-background font-medium"
-                : "border-border text-muted-foreground"
+              "h-7 rounded-md text-xs whitespace-nowrap transition-colors",
+              period === p ? "bg-background font-medium" : "text-muted-foreground"
             )}
           >
-            {`${p} days`}
+            {`Last ${p} days`}
           </button>
         ))}
-        <span className="text-[11px] text-muted-foreground ml-1">vs the {period} before</span>
       </div>
 
       {!view ? (
